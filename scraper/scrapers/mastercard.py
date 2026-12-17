@@ -1,42 +1,39 @@
-"""Mastercard careers scraper, scoped to Canada + engineering / data / technology.
+"""Mastercard careers scraper, scoped to Canada + engineering / data / security.
 
-careers.mastercard.com is a Phenom front-end over Workday; the tenant is
-`mastercard.wd1.myworkdayjobs.com/CorporateCareers` (linked from that
-page), scraped directly via the shared helper in scrapers/workday_cxs.py.
+careers.mastercard.com, a Phenom front-end over Workday, via the shared
+helper in scrapers/phenom.py. Until 2026-12-17 this read the Workday tenant
+behind it (`mastercard.wd1.myworkdayjobs.com/CorporateCareers`), which has
+answered with a Cloudflare bot challenge since 2026-12-02.
 
-- Category facet `jobFamilyGroup`: "Engineering", "AI & Data", "Technology
-  Design and Development", "Technology Services", "Corporate Security".
-- No country facet; the Canadian `locations` values are Toronto (incl. the
-  Ethoca and University variants) and two separate "Vancouver, Canada"
-  IDs, all passed (2026-09-25). A new Canadian city won't be picked up
-  until it's added here.
+- `?qcountry=Canada` filters on the server, and also matches postings whose
+  Canadian location isn't the primary one (27 postings on 2026-12-17). All
+  of them are read in one pass and scoped here by category, plus core
+  titles in any category (the software internships are under "Other").
+- `jobId` is the Workday req ID, the same external_id as before the move.
+- Locations read "North York, Canada, M2N 6N5", with no province.
+- Jobs link to Mastercard's own job page rather than `applyUrl`: that one is
+  on Workday, where the description fetch is blocked. Closed postings
+  return 410.
 """
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
+from .base import NormalizedJob, is_core_title
+from .phenom import in_canada, scrape_phenom
 
-CATEGORY_FACET_IDS = [
-    "189119ebe266100103737c3d6a6e0000",  # Engineering
-    "0ea6171d1dd81001035429e2c6b00000",  # AI & Data
-    "866c0ed135ff106f00587685e7483440",  # Technology Design and Development
-    "866c0ed135ff106f00a52e9d27783579",  # Technology Services
-    "ef682c24739410700797d3388abcc077",  # Corporate Security
-]
-CANADA_LOCATION_IDS = [
-    "abb6e89c39b847c49cb2958e421072b3",  # Toronto, Canada
-    "bea842055ec0010f8fa2f063710e65dd",  # Toronto, Canada (Ethoca)
-    "afef5ffa7f5c100100e055d60de90000",  # Toronto, Canada (University)
-    "15854e620ab6014e5c345533ce3e0c5d",  # Vancouver, Canada
-    "01e5081da6f8102e9926fe1ecf1d3147",  # Vancouver, Canada
-]
+CATEGORIES = {"Engineering", "AI & Data", "Cyber and Corporate Security"}
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_phenom(
         name="Mastercard",
-        base_url="https://mastercard.wd1.myworkdayjobs.com",
-        tenant="mastercard",
-        site="CorporateCareers",
-        applied_facets={"jobFamilyGroup": CATEGORY_FACET_IDS, "locations": CANADA_LOCATION_IDS},
-        category_label="Engineering / Technology",
+        list_url="https://careers.mastercard.com/us/en/search-results",
+        params={"qcountry": "Canada"},
+        job_url_template="https://careers.mastercard.com/us/en/job/{job_id}",
+        platform="Workday",
+        job_filter=_in_scope,
+        all_jobs=True,
     )
+
+
+def _in_scope(raw: dict) -> bool:
+    categories = {raw.get("category"), *(raw.get("multi_category") or [])}
+    return in_canada(raw) and (bool(categories & CATEGORIES) or is_core_title(raw["title"]))

@@ -1,30 +1,44 @@
-"""OMERS careers scraper, scoped to Canada + Information Technology / Analytics.
+"""OMERS careers scraper, scoped to Canada + Information Technology / reporting.
 
-Workday CXS API, tenant `omers.wd3.myworkdayjobs.com/OMERS_External`, via
-the shared helper in scrapers/workday_cxs.py.
+careers.omers.com, a Phenom front-end over Workday, via the shared helper in
+scrapers/phenom.py. Until 2026-12-17 this read the Workday tenant behind it
+(`omers.wd3.myworkdayjobs.com/OMERS_External`), which has answered with a
+Cloudflare bot challenge since 2026-12-02.
 
-- `locationCountry` Canada = the shared `a30a87ed…` ID (51 of 57 jobs,
-  2026-09-25; the rest are New York / London investment roles).
-- Category facet `jobFamilyGroup`: "Information Technology" and "Analytics
-  and Reporting".
+- The whole site is only 39 postings (2026-12-17; 2 of them in London, UK),
+  so all of them are read in one pass and scoped here: the "Information
+  Technology" category, plus core titles in any category.
+- Workday's "Analytics and Reporting" job family isn't a category on this
+  site (its "Investment Reporting Analyst" is under "Investments"), so
+  reporting titles are kept too.
+- `jobId` is the Workday req ID, the same external_id as before the move.
+- Jobs link to OMERS's own job page rather than `applyUrl`: that one is on
+  Workday, where the description fetch is blocked. Closed postings return 410.
 """
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
+import re
 
-CANADA_FACET_ID = "a30a87ed25634629aa6c3958aa2b91ea"
-CATEGORY_FACET_IDS = [
-    "6b4e4b163448010ad4fc4658f311e408",  # Information Technology
-    "6b4e4b16344801944284951cf311d408",  # Analytics and Reporting
-]
+from .base import NormalizedJob, is_core_title
+from .phenom import in_canada, scrape_phenom
+
+CATEGORY = "Information Technology"
+REPORTING_TITLE_PATTERN = re.compile(r"\breporting\b", re.IGNORECASE)
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_phenom(
         name="OMERS",
-        base_url="https://omers.wd3.myworkdayjobs.com",
-        tenant="omers",
-        site="OMERS_External",
-        applied_facets={"jobFamilyGroup": CATEGORY_FACET_IDS, "locationCountry": [CANADA_FACET_ID]},
-        category_label="Information Technology",
+        list_url="https://careers.omers.com/ca/en/search-results",
+        job_url_template="https://careers.omers.com/ca/en/job/{job_id}",
+        platform="Workday",
+        job_filter=_in_scope,
+        all_jobs=True,
+    )
+
+
+def _in_scope(raw: dict) -> bool:
+    title = raw["title"]
+    categories = {raw.get("category"), *(raw.get("multi_category") or [])}
+    return in_canada(raw) and (
+        CATEGORY in categories or is_core_title(title) or bool(REPORTING_TITLE_PATTERN.search(title))
     )

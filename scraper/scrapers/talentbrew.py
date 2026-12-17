@@ -21,24 +21,37 @@ ID is in the site's own job URLs (`/job/<city>/<slug>/<org>/<id>`).
   `posted_date` is None.
 - Data roles come from a second search with only the Canada facet and
   `Keywords=<term>` for each of `CORE_SEARCH_TERMS`, keeping core titles (data, ML, software).
+- `read_job_pages=True` (Citi) loads each kept job's page and takes the
+  real ATS's req ID (as external_id), posted date, locations and
+  description from its schema.org JSON-LD. A page without a req ID fails
+  the scrape, because falling back to TalentBrew's ID would replace the
+  saved row; a posting whose page is gone (404/410) is dropped.
+- The first pass raises if it read fewer jobs than the site's own total,
+  because a partial list would delete the jobs it missed.
 - TalentBrew is only the career-site layer; the apply flow goes to the real
   ATS (Avature for both Intuit and Synopsys), passed as `platform`.
 """
 
+import json
 import logging
 import re
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
 
 import httpx
 from bs4 import BeautifulSoup
 
-from .base import CORE_SEARCH_TERMS, NormalizedJob, is_core_title
+from .base import CORE_SEARCH_TERMS, NormalizedJob, clean_description, is_core_title
 
 logger = logging.getLogger(__name__)
 
 CANADA_GEONAME_ID = "6251999"
 KEYWORD_SEARCH_CATEGORY = "Keyword search"
 MAX_PAGES = 20
+# The first pass raises below this share of the site's own total. Not 100%:
+# a posting can shift between pages while they're being read.
+MIN_READ_SHARE = 0.9
+PAGE_WORKERS = 4
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36",
     "X-Requested-With": "XMLHttpRequest",
@@ -54,6 +67,7 @@ def scrape_talentbrew(
     category_ids: list[str],
     category_label: str,
     platform: str,
+    read_job_pages: bool = False,
 ) -> list[NormalizedJob]:
     """Scrape Canada + the given category facet IDs, then Canada + a keyword
     search for data roles."""
@@ -63,6 +77,8 @@ def scrape_talentbrew(
 
         def scrape_pass(facets: list[tuple[str, str]], keywords: str, label: str, data_only: bool) -> None:
             total_pages = 1
+            total_jobs = 0
+            read: set[str] = set()
             page = 1
             while page <= min(total_pages, MAX_PAGES):
                 params = {
@@ -85,6 +101,7 @@ def scrape_talentbrew(
                 section = soup.select_one("section#search-results")
                 if section is not None and section.get("data-total-pages"):
                     total_pages = int(section["data-total-pages"])
+                    total_jobs = max(total_jobs, int(section.get("data-total-job-results") or 0))
 
                 new_on_page = 0
                 data_on_page = False
@@ -92,6 +109,7 @@ def scrape_talentbrew(
                     job = _parse(link, base_url, label, platform)
                     if job is None:
                         continue
+                    read.add(job["external_id"])
                     data_on_page = data_on_page or is_core_title(job["title"])
                     if job["external_id"] in jobs or (data_only and not is_core_title(job["title"])):
                         continue
@@ -100,14 +118,59 @@ def scrape_talentbrew(
                 if (new_on_page == 0 and not data_only) or (data_only and not data_on_page):
                     break
                 page += 1
+            if not data_only and len(read) < total_jobs * MIN_READ_SHARE:
+                raise RuntimeError(f"{name}: read only {len(read)} of {total_jobs} postings")
 
         canada = [(CANADA_GEONAME_ID, "2")]
         scrape_pass(canada + [(category_id, "1") for category_id in category_ids], "", category_label, data_only=False)
         for term in CORE_SEARCH_TERMS:
             scrape_pass(canada, term, KEYWORD_SEARCH_CATEGORY, data_only=True)
 
-    logger.info("%s: fetched %d jobs", name, len(jobs))
-    return list(jobs.values())
+        found = list(jobs.values())
+        if read_job_pages:
+            with ThreadPoolExecutor(max_workers=PAGE_WORKERS) as pool:
+                detailed = pool.map(lambda job: _with_page_details(client, job, name), found)
+                # Keyed by req ID: one requisition can be posted twice.
+                found = list({job["external_id"]: job for job in detailed if job is not None}.values())
+
+    logger.info("%s: fetched %d jobs", name, len(found))
+    return found
+
+
+def _with_page_details(client: httpx.Client, job: NormalizedJob, name: str) -> NormalizedJob | None:
+    response = client.get(job["url"], follow_redirects=True)
+    if response.status_code in (404, 410):
+        return None
+    response.raise_for_status()
+    posting = _job_posting(response.text)
+    req_id = str((posting.get("identifier") or {}).get("value") or "").strip()
+    if not req_id:
+        raise ValueError(f"{name}: no req ID on {job['url']}")
+    places = []
+    for location in posting.get("jobLocation") or []:
+        address = location.get("address") or {}
+        parts = (address.get(key) for key in ("addressLocality", "addressRegion", "addressCountry"))
+        place = ", ".join(part for part in parts if part)
+        if place and place not in places:
+            places.append(place)
+    return {
+        **job,
+        "external_id": req_id,
+        "location": "; ".join(places) or job["location"],
+        "posted_date": (posting.get("datePosted") or "")[:10] or job["posted_date"],
+        "description": clean_description(posting.get("description")),
+    }
+
+
+def _job_posting(html: str) -> dict:
+    for script in BeautifulSoup(html, "html.parser").find_all("script", type="application/ld+json"):
+        try:
+            data = json.loads(script.string or "", strict=False)
+        except ValueError:
+            continue
+        if isinstance(data, dict) and data.get("@type") == "JobPosting":
+            return data
+    return {}
 
 
 def _parse(link, base_url: str, category_label: str, platform: str) -> NormalizedJob | None:

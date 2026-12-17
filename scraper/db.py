@@ -53,7 +53,9 @@ def upsert_jobs_and_cleanup(conn: psycopg.Connection, company_slug: str, jobs: l
                     url = EXCLUDED.url,
                     location = EXCLUDED.location,
                     category = EXCLUDED.category,
-                    posted_date = EXCLUDED.posted_date,
+                    -- A run that couldn't get the date (EA's feed only covers
+                    -- the newest 20 jobs) doesn't erase a stored one.
+                    posted_date = COALESCE(EXCLUDED.posted_date, jobs.posted_date),
                     platform = EXCLUDED.platform,
                     field = EXCLUDED.field,
                     cities = EXCLUDED.cities,

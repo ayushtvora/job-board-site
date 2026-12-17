@@ -1,5 +1,12 @@
 """Meta careers scraper (Canada / Software Engineering jobs, plus data roles).
 
+Two renames on Meta's side, both found 2026-12-17 (the first had failed
+every scrape since 2026-11-18): the search query is now
+`CareersJobSearchResultsDataQuery`, without the "V2" mentioned below (either
+is accepted, with the same response shape), and the "Software Engineering"
+team no longer shows up. Engineering jobs now have teams like
+"Infrastructure" and "AI Infrastructure", with "Engineering" in `sub_teams`.
+
 Unlike every other scraper in this project, Meta cannot be scraped with a
 lightweight `httpx` request. `metacareers.com` returns HTTP 400 to plain
 curl/httpx regardless of headers sent — a TLS/HTTP2 client-fingerprint-level
@@ -59,8 +66,8 @@ Live-reconfirmed details (2026-09-21), refining CLAUDE.md's investigation:
   form is used as the stored `url` since it's simpler and permanently
   redirects.
 - **The team is filtered client-side** (since 2026-11-02): the URL only
-  carries the Canadian offices, and jobs are kept if their `teams`
-  include Software Engineering or their title is a data title, so data
+  carries the Canadian offices, and jobs are kept if their `teams` or
+  `sub_teams` include an engineering one (`ENGINEERING_TEAMS`) or their title is a data title, so data
   roles on any team are picked up.
 - **No posted-date field anywhere** in the search response (only `id`,
   `title`, `locations`, `teams`, `sub_teams`) — `posted_date` is left `None`,
@@ -76,6 +83,7 @@ Dockerfile (scrapers/uber.py is the only other scraper that needs them).
 """
 
 import logging
+import re
 import urllib.parse
 
 from playwright.sync_api import sync_playwright
@@ -85,6 +93,7 @@ from .base import BROWSER_LOCK, NormalizedJob, is_core_title
 logger = logging.getLogger(__name__)
 
 TEAM = "Software Engineering"
+ENGINEERING_TEAMS = {TEAM, "Engineering"}
 CANADA_OFFICE_IDS = [
     "montreal",
     "toronto",
@@ -94,7 +103,7 @@ CANADA_OFFICE_IDS = [
     "sturgeon-county-dc",
 ]
 
-GRAPHQL_FRIENDLY_NAME = "CareersJobSearchResultsV2DataQuery"
+SEARCH_QUERY_PATTERN = re.compile(r"CareersJobSearchResults(?:V\d+)?DataQuery\b")
 PLATFORM = "Meta Careers (custom, in-house)"
 
 NAV_TIMEOUT_MS = 45_000
@@ -111,7 +120,7 @@ def _is_search_response(response) -> bool:
     if "graphql" not in response.url:
         return False
     post_data = response.request.post_data or ""
-    return GRAPHQL_FRIENDLY_NAME in post_data
+    return bool(SEARCH_QUERY_PATTERN.search(post_data))
 
 
 def scrape() -> list[NormalizedJob]:
@@ -136,11 +145,15 @@ def scrape() -> list[NormalizedJob]:
     raw_jobs = payload["data"]["job_search_with_featured_jobs_v2"]["all_jobs"]
 
     jobs: list[NormalizedJob] = [
-        _normalize(raw) for raw in raw_jobs if TEAM in (raw.get("teams") or []) or is_core_title(raw["title"])
+        _normalize(raw) for raw in raw_jobs if _is_engineering(raw) or is_core_title(raw["title"])
     ]
 
     logger.info("Meta: fetched %d matching jobs (of %d Canadian jobs)", len(jobs), len(raw_jobs))
     return jobs
+
+
+def _is_engineering(raw: dict) -> bool:
+    return bool(ENGINEERING_TEAMS.intersection([*(raw.get("teams") or []), *(raw.get("sub_teams") or [])]))
 
 
 def _normalize(raw: dict) -> NormalizedJob:

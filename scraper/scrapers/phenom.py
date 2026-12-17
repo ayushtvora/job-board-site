@@ -23,19 +23,31 @@ Per-tenant differences this absorbs:
 - Data roles come from a second search, `?keywords=<term>` on the site's
   search-results page for each of `CORE_SEARCH_TERMS`, keeping only data
   titles. Sites whose category is a landing page pass `search_url`.
+- Where `params` can narrow the listing to Canada on the server
+  (`qcountry=Canada` at Cisco and Mastercard), `all_jobs=True` reads that
+  whole listing once and leaves the scope to `job_filter`, so no keyword
+  searches are needed. It raises on a short read, because a partial list
+  would delete the jobs it missed.
 """
 
 import json
 import logging
+import time
 from collections.abc import Callable
 
 import httpx
 
-from .base import CORE_SEARCH_TERMS, NormalizedJob, is_core_title
+from .base import CANADA_PATTERN, CORE_SEARCH_TERMS, NormalizedJob, is_core_title
 
 logger = logging.getLogger(__name__)
 
 MAX_PAGES = 50
+# With `all_jobs`, the scrape raises if it read less than this share of the
+# site's own total. Not 100%: pages can overlap (see above).
+MIN_READ_SHARE = 0.9
+# Pause before re-requesting a page served without its search data, seen
+# once at RBC and Adobe (2026-12-05).
+NO_DATA_RETRY_SECONDS = 10
 DDO_MARKER = "phApp.ddo = "
 HEADERS = {"User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36"}
 
@@ -52,28 +64,41 @@ def scrape_phenom(
     blob_key: str = "eagerLoadRefineSearch",
     id_field: str = "jobId",
     job_filter: Callable[[dict], bool] | None = None,
+    all_jobs: bool = False,
 ) -> list[NormalizedJob]:
     """Fetch each of `categories` via `?category=` (or `list_url` as-is if
     None), with `params` added to every request. `job_filter(raw_job)` can
     drop jobs client-side (e.g. by `country`), including keyword-search ones.
     `search_url` is the site's search-results page for the keyword searches;
     it defaults to `list_url`, which is one already when `categories` is
-    used."""
+    used. `all_jobs` means `list_url` + `params` already lists every job
+    `job_filter` should choose from, so the keyword searches are skipped."""
     jobs: list[NormalizedJob] = []
     seen_ids: set[str] = set()
 
     with httpx.Client(timeout=30, headers=HEADERS, follow_redirects=True) as client:
 
-        def scrape_pass(url: str, base_params: dict, key: str, data_only: bool, label: str) -> None:
+        def fetch_search(url: str, params: dict, key: str) -> dict:
+            for attempt in range(2):
+                response = client.get(url, params=params)
+                response.raise_for_status()
+                search = _extract_ddo(response.text, name).get(key)
+                if search and search.get("data"):
+                    return search
+                if attempt == 0:
+                    time.sleep(NO_DATA_RETRY_SECONDS)
+            raise ValueError(f"{name}: search page had no job data under {key!r}")
+
+        def scrape_pass(url: str, base_params: dict, key: str, data_only: bool, label: str | None) -> int:
             """One paged listing. With `data_only`, only core titles (data, ML, software) are
             kept, and paging stops at the first page without one (keyword
-            results are sorted by relevance)."""
+            results are sorted by relevance). Returns the site's total."""
             offset = 0
+            total = 0
             for _ in range(MAX_PAGES):
-                response = client.get(url, params={**base_params, "from": offset})
-                response.raise_for_status()
-                search = _extract_ddo(response.text, name)[key]
+                search = fetch_search(url, {**base_params, "from": offset}, key)
                 page_jobs = search["data"]["jobs"]
+                total = max(total, search["totalHits"])
                 if not page_jobs:
                     break
                 for raw in page_jobs:
@@ -90,6 +115,14 @@ def scrape_phenom(
                     break
             else:
                 logger.warning("%s scrape of %r hit MAX_PAGES=%d", name, label, MAX_PAGES)
+            return total
+
+        if all_jobs:
+            total = scrape_pass(list_url, {**(params or {})}, blob_key, data_only=False, label=None)
+            if not total or len(seen_ids) < total * MIN_READ_SHARE:
+                raise RuntimeError(f"{name}: read only {len(seen_ids)} of {total} postings")
+            logger.info("%s: fetched %d jobs (of %d read)", name, len(jobs), len(seen_ids))
+            return jobs
 
         for category in categories or [None]:
             category_params = {**(params or {})}
@@ -101,6 +134,13 @@ def scrape_phenom(
 
     logger.info("%s: fetched %d jobs", name, len(jobs))
     return jobs
+
+
+def in_canada(raw: dict) -> bool:
+    """For `job_filter`: any of the posting's locations is in Canada (its
+    `country` is only the primary location's)."""
+    places = [raw.get("country") or "", raw.get("location") or "", *(raw.get("multi_location") or [])]
+    return any(CANADA_PATTERN.search(place) for place in places)
 
 
 def _extract_ddo(html: str, name: str) -> dict:

@@ -60,7 +60,14 @@ def scrape() -> list[NormalizedJob]:
 
         jobs = []
         for role in candidates:
-            detail = _load(client, role["href"], DETAIL_ROUTE_KEY)
+            try:
+                detail = _load(client, role["href"], DETAIL_ROUTE_KEY)
+            except httpx.HTTPStatusError as exc:
+                # A posting that closed but is still in the list.
+                if exc.response.status_code not in (404, 410):
+                    raise
+                logger.info("Shopify: skipping closed posting %s", role["href"])
+                continue
             posting = detail["jobPosting"]
             locations = {loc["id"]: loc for loc in detail.get("locations") or []}
             in_scope = posting.get("teamName") == TEAM_NAME or is_core_title(posting["title"])

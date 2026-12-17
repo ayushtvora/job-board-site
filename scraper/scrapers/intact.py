@@ -1,41 +1,39 @@
-"""Intact Financial careers scraper, scoped to Canada + Information Technology / Data Management.
+"""Intact Financial careers scraper, scoped to Canada + Technology.
 
-`careers.intactfc.com` is a custom listing front-end (its `/api/jobs` is
-Akamai-403'd to plain HTTP), but every job's apply link points at Workday —
-tenant `intactfc.wd3.myworkdayjobs.com/intactfc` — and that tenant's CXS API
-is open. Via the shared helper in scrapers/workday_cxs.py.
+careers.intactfc.com, a Paradox site over Workday, via the shared helper in
+scrapers/paradox.py. Until 2026-12-17 this read the Workday tenant behind it
+(`intactfc.wd3.myworkdayjobs.com/intactfc`), which has answered with a
+Cloudflare bot challenge since 2026-12-02.
 
-- Category facet `jobFamilyGroup`: "Information Technology" =
-  `614baa0178de10010db4079734c50000`, "Data Management" =
-  `614baa0178de10010db40530706e0000`.
-- **No country facet** on this tenant — only a flat `locations` facet of
-  ~38 office/city values. All are Canadian except "Hong Kong Science Park,
-  HK" (confirmed 2026-09-25), so Canada is filtered client-side on the
-  detail endpoint's `country.descriptor` instead of listing every city ID.
-- Postings are bilingual; some titles are French-only (e.g.
-  "Développeur·se ..."), straight from the source.
+- The whole site is 145 postings (2026-12-17), so it's read in one pass and
+  scoped here: the "Technology" category (50 of them), plus core titles in
+  any category.
+- 9 postings are in Hong Kong, so a Canadian location is required.
+- `reference` is the Workday req ID, the same external_id as before the move.
+- Some titles are French-only, straight from the source. Asking the API for
+  French postings returns the same 145.
 """
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
+from .base import NormalizedJob, is_core_title
+from .paradox import custom_field, scrape_paradox
 
-CATEGORY_FACET_IDS = [
-    "614baa0178de10010db4079734c50000",  # Information Technology
-    "614baa0178de10010db40530706e0000",  # Data Management
-]
+CATEGORY = "Technology"
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_paradox(
         name="Intact",
-        base_url="https://intactfc.wd3.myworkdayjobs.com",
-        tenant="intactfc",
-        site="intactfc",
-        applied_facets={"jobFamilyGroup": CATEGORY_FACET_IDS},
-        category_label="Information Technology",
-        job_filter=_is_canada,
+        site="https://careers.intactfc.com",
+        category_fn=_category,
+        job_filter=_in_scope,
+        fetch_posted_dates=True,
     )
 
 
-def _is_canada(_raw: dict, detail: dict) -> bool:
-    return (detail.get("country") or {}).get("descriptor") == "Canada"
+def _category(raw: dict) -> str | None:
+    return custom_field(raw, "cf_category")
+
+
+def _in_scope(raw: dict) -> bool:
+    in_canada = any(location.get("country") == "Canada" for location in raw.get("locations") or [])
+    return in_canada and (_category(raw) == CATEGORY or is_core_title(raw["title"]))

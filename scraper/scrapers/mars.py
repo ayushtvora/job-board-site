@@ -1,73 +1,39 @@
-"""Mars, Incorporated careers scraper, scoped to Canada + Digital Technologies / Data jobs.
+"""Mars, Incorporated careers scraper, scoped to Canada + IT & Digital / Data jobs.
 
-careers.mars.com is a Phenom front-end (983 postings worldwide on
-2026-11-11) whose apply links all go to Workday, tenant
-`mars.wd3.myworkdayjobs.com/External`, so this reads that tenant through
-the shared helper in scrapers/workday_cxs.py.
+careers.mars.com, a Phenom front-end over Workday, via the shared helper in
+scrapers/phenom.py. Until 2026-12-17 this read the Workday tenant behind it
+(`mars.wd3.myworkdayjobs.com/External`), which has answered many requests
+with a Cloudflare bot challenge since 2026-12-02.
 
-- Category facet `jobFamilyGroup`: "Digital Technologies"
-  (`f7694590cd500154005589ee200d5b0b`) and "Data, Analytics & Insights"
-  (`f7694590cd500194a30483ee200d590b`).
-- **No country facet**, only per-city `locations` (named "CAN-<Province>-
-  <City>", plus one "CA - Quebec – Trois-Rivieres"), so every Canadian one
-  is passed (same approach as Cisco and Mastercard). A new Canadian site
-  won't be picked up until its ID is added here. Locations are rewritten
-  to "<City>, <Province>, Canada" so base.job_cities finds the city.
-- On 2026-11-11 Mars had 36 Canadian postings (mostly sales, supply and
-  plant roles around Bolton and Guelph) and **0** in the two tech groups.
-  So this is expected to be empty or nearly so, apart from whatever the
-  helper's keyword searches find.
+- `?qcountry=Canada` filters on the server, and also matches postings whose
+  Canadian location isn't the primary one (25 postings on 2026-12-17). All
+  of them are read in one pass and scoped here by category, plus core
+  titles in any category.
+- Canadian postings are mostly sales, supply and plant roles around Bolton
+  and Guelph, so 0 or 1 jobs is the expected result.
+- `jobId` is the Workday req ID, the same external_id as before the move.
+- Jobs link to Mars's own job page rather than `applyUrl`: that one is on
+  Workday, where the description fetch is blocked.
 """
 
-import re
+from .base import NormalizedJob, is_core_title
+from .phenom import in_canada, scrape_phenom
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
-
-CATEGORY_FACET_IDS = [
-    "f7694590cd500154005589ee200d5b0b",  # Digital Technologies
-    "f7694590cd500194a30483ee200d590b",  # Data, Analytics & Insights
-]
-CANADA_LOCATION_IDS = [
-    "bffb012ba4fb1000fe57cf1ff4ed0000",  # CAN-Alberta-Acheson
-    "f7694590cd500160e5303843b00d298f",  # CAN-Alberta-Calgary
-    "f7694590cd5001f960f43143b00d1a8f",  # CAN-Alberta-Edmonton
-    "f7694590cd5001d069928243b00dce8f",  # CAN-British Columbia-Vancouver
-    "6c26454652a81000fc6a487469b10000",  # CAN-British Columbia-Vernon
-    "f7694590cd5001a2751f7643b00db08f",  # CAN-Ontario-Bolton
-    "f7694590cd500153af377243b00da68f",  # CAN-Ontario-Guelph
-    "f7694590cd500171c25a7043b00da18f",  # CAN-Ontario-Kingston
-    "f7694590cd5001165e886c43b00d978f",  # CAN-Ontario-London - Tillsonburg
-    "f7694590cd5001a894a37843b00db58f",  # CAN-Ontario-Newmarket
-    "2656a67c0fd11001de03980509d70000",  # CAN-Ontario-Sudbury
-    "f7694590cd500176361b7443b00dab8f",  # CAN-Ontario-Toronto
-    "f7694590cd5001b5d6445543b00d608f",  # CAN-Quebec-Montreal
-    "f7694590cd5001a713d75043b00d568f",  # CAN-Quebec-Quebec City
-    "f7694590cd5001e7c56c9443b00df68f",  # CAN-Saskatchewan-Regina
-    "ca6ebafed88610015f848ee202d20000",  # CA - Quebec - Trois-Rivieres
-]
-
-
-# "CAN-Ontario-Bolton" / "CA - Quebec – Trois-Rivieres": the city comes after
-# the province, which base.job_cities only reads the other way round.
-LOCATION_PATTERN = re.compile(r"\bCAN?\s*-\s*([A-Za-z ]+?)\s*[-–]\s*([^;(]+?)(?=\s*(?:;|\(|$))")
+CATEGORIES = {"IT & Digital", "Data, Analytics & Insights"}
 
 
 def scrape() -> list[NormalizedJob]:
-    jobs = scrape_workday(
+    return scrape_phenom(
         name="Mars",
-        base_url="https://mars.wd3.myworkdayjobs.com",
-        tenant="mars",
-        site="External",
-        applied_facets={
-            "jobFamilyGroup": CATEGORY_FACET_IDS,
-            "locations": CANADA_LOCATION_IDS,
-        },
-        category_label="Digital Technologies",
+        list_url="https://careers.mars.com/global/en/search-results",
+        params={"qcountry": "Canada"},
+        job_url_template="https://careers.mars.com/global/en/job/{job_id}",
+        platform="Workday",
+        job_filter=_in_scope,
+        all_jobs=True,
     )
-    return [{**job, "location": _readable_location(job["location"])} for job in jobs]
 
 
-def _readable_location(location: str) -> str:
-    """"CAN-Ontario-Bolton" -> "Bolton, Ontario, Canada"."""
-    return LOCATION_PATTERN.sub(lambda m: f"{m.group(2)}, {m.group(1)}, Canada", location)
+def _in_scope(raw: dict) -> bool:
+    categories = {raw.get("category"), *(raw.get("multi_category") or [])}
+    return in_canada(raw) and (bool(categories & CATEGORIES) or is_core_title(raw["title"]))

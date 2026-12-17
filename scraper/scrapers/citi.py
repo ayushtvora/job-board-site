@@ -1,33 +1,31 @@
-"""Citi careers scraper (Canada, Technology and analytics job families).
+"""Citi careers scraper (Canada, Technology and analytics categories).
 
-Workday CXS API, tenant `citi.wd5.myworkdayjobs.com`, site `2` (yes, just
-"2"; it's what jobs.citi.com, a Radancy TalentBrew front-end, links to),
-via scrapers/workday_cxs.py. Investigated 2026-11-10.
+jobs.citi.com, a Radancy TalentBrew site (org ID `287`) over Workday, via
+the shared helper in scrapers/talentbrew.py. Until 2026-12-17 this read the
+Workday tenant behind it (`citi.wd5.myworkdayjobs.com`, site `2`), which has
+answered with a Cloudflare bot challenge since 2026-12-02.
 
-- `Country_and_Jurisdiction` Canada = the shared `a30a87ed…` ID (198
-  postings, almost all Mississauga, Citi's Canadian tech hub, plus
-  Toronto).
-- `jobFamilyGroup`: Technology, Decision Management (Citi's
-  analytics/modelling family) and Data Governance.
+- 174 Canadian postings on 2026-12-17, almost all Mississauga, Citi's
+  Canadian tech hub. Category facets: "Technology" = `19627` (136 of them),
+  "Decision Management" (Citi's analytics/modelling family) = `19607`,
+  "Data Governance" = `8295216`.
+- The listing only has TalentBrew's own job ID. The Workday req ID, which
+  existing rows use as external_id, is on each job page, so every kept
+  job's page is loaded (`read_job_pages`), along with its date, locations
+  and description.
 """
 
 from .base import NormalizedJob
-from .workday_cxs import scrape_workday
-
-CANADA_FACET_ID = "a30a87ed25634629aa6c3958aa2b91ea"
-JOB_FAMILY_GROUPS = [
-    "e32326e1708d01575bddff0c120102c1",  # Technology
-    "e32326e1708d0106eb75f50c1201dac0",  # Decision Management
-    "538c239234271000c428fd3827220000",  # Data Governance
-]
+from .talentbrew import scrape_talentbrew
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_talentbrew(
         name="Citi",
-        base_url="https://citi.wd5.myworkdayjobs.com",
-        tenant="citi",
-        site="2",
-        applied_facets={"jobFamilyGroup": JOB_FAMILY_GROUPS, "Country_and_Jurisdiction": [CANADA_FACET_ID]},
+        base_url="https://jobs.citi.com",
+        org_id="287",
+        category_ids=["19627", "19607", "8295216"],
         category_label="Technology",
+        platform="Workday",
+        read_job_pages=True,
     )

@@ -1,42 +1,38 @@
-"""Nvidia careers scraper, scoped to Canada + Engineering.
+"""Nvidia careers scraper, scoped to Canada + engineering.
 
-Same Workday CXS API approach as SOTI (scrapers/soti.py) — see that module's
-docstring for how this pattern works in general. Nvidia-specific notes:
+jobs.nvidia.com, an Eightfold front-end over Workday, via the shared helper
+in scrapers/eightfold.py. Until 2026-12-17 this read the Workday tenant
+behind it (`nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`), which
+has answered with a Cloudflare bot challenge since 2026-12-02.
 
-- Tenant/site: `nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite`.
-- Category facet is `jobFamilyGroup`, value `0c40f6bd1d8f10ae43ffaefd46dc7e78`
-  = "Engineering".
-- **Country is not a flat facet here** (unlike SOTI/CIBC/TD/Manulife's
-  `Country`/`Location_Country`) — it's nested under a `locationHierarchy1`
-  facet (itself under a `locationMainGroup` facet group in the site's own
-  facet metadata), value `2fcb99c455831013ea529c3b93ba3236` = "Canada" — a
-  tenant-specific ID, *not* the shared `a30a87ed25634629aa6c3958aa2b91ea`
-  used elsewhere, confirming each tenant's facet IDs need independent
-  verification even when the facet *parameter name* (`locationCountry`
-  Sony/SOTI/CIBC/TD vs. `locationHierarchy1` here) differs too.
-- Combined `appliedFacets: {"jobFamilyGroup": [...], "locationHierarchy1": [...]}`
-  confirmed working: 10 real Canada + Engineering jobs.
-- `bulletFields` is single-element here (`[reqId]`, no second field like
-  TD/Manulife) — so `category` is hardcoded to the filtered facet's label.
-- Posted date and canonical apply URL: same as SOTI, from each job's detail
-  endpoint (`jobPostingInfo.startDate` / `.externalUrl`).
+- `location=Canada` filters on the server (17 postings on 2026-12-17).
+- `department` is a fine-grained job family ("Engineer, Verification",
+  "Architect, Solutions", "Intern"), not Workday's "Engineering" group, so
+  scope is the "Engineer, ..." and "Architect, ..." families (minus the
+  customer-facing Solutions Architects, which weren't in that group) and
+  any title with "engineer" ("Manager, Performance Engineering" is under
+  "Product Perf Lab"). The helper keeps core titles as well, which covers
+  the software and deep learning internships.
+- `displayJobId` is the Workday req ID, the same external_id as before the
+  move, and `postedTs` matches the dates Workday gave.
 """
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
+import re
 
-# Opaque Workday facet IDs, not derivable from their labels — confirmed
-# against the site's own facet metadata (see module docstring).
-CATEGORY_FACET_ID = "0c40f6bd1d8f10ae43ffaefd46dc7e78"  # Engineering
-COUNTRY_FACET_ID = "2fcb99c455831013ea529c3b93ba3236"  # Canada (tenant-specific, not the shared cross-tenant ID)
+from .base import NormalizedJob
+from .eightfold import scrape_eightfold
+
+DEPARTMENT_PATTERN = re.compile(r"^(?:Engineer\b|Architect\b(?!, Solutions))")
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_eightfold(
         name="Nvidia",
-        base_url="https://nvidia.wd5.myworkdayjobs.com",
-        tenant="nvidia",
-        site="NVIDIAExternalCareerSite",
-        applied_facets={"jobFamilyGroup": [CATEGORY_FACET_ID], "locationHierarchy1": [COUNTRY_FACET_ID]},
-        category_label="Engineering",
+        base_url="https://jobs.nvidia.com",
+        domain="nvidia.com",
+        job_filter=_in_scope,
     )
+
+
+def _in_scope(raw: dict) -> bool:
+    return bool(DEPARTMENT_PATTERN.search(raw.get("department") or "")) or "engineer" in (raw.get("name") or "").lower()

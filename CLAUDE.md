@@ -367,9 +367,9 @@ not host cron (per the architecture decision above).
   - **Riot Games**, Canada / Engineering jobs — investigated, platform
     confirmed (Greenhouse), but currently has **zero** Canada postings; see
     "Riot Games scraping approach" below.
-  - **Nvidia**, Canada / Engineering jobs (Workday `jobFamilyGroup`) —
-    https://nvidia.wd5.myworkdayjobs.com/NVIDIAExternalCareerSite — see
-    "Nvidia scraping approach" below.
+  - **Nvidia**, Canada / Engineering jobs (Eightfold front-end over
+    Workday) — https://jobs.nvidia.com/careers — see "Workday's Cloudflare
+    block" below.
   - **UBC**, Canada (Vancouver/Okanagan campuses) / M&P Information Systems &
     Tech jobs (Workday `jobFamily`) —
     https://ubc.wd10.myworkdayjobs.com/ubcstaffjobs — see "UBC scraping
@@ -470,7 +470,7 @@ not host cron (per the architecture decision above).
     **Faire** (Greenhouse), **Cloudflare** (Greenhouse), **Dropbox**
     (Greenhouse), **Pinterest** (Greenhouse), **Instacart** (Greenhouse),
     **Coinbase** (Greenhouse), **National Bank** (Avature), **Intact**
-    (Workday), **Canada Life** (SuccessFactors Jobs2Web), **Questrade**
+    (Paradox since 2026-12-17), **Canada Life** (SuccessFactors Jobs2Web), **Questrade**
     (Dayforce), **Interac** (Workday), **Rogers** (SuccessFactors
     Jobs2Web), **Bell** (Phenom → SuccessFactors), **TELUS**
     (SuccessFactors Jobs2Web — currently zero tech postings), **Ubisoft**
@@ -486,8 +486,10 @@ not host cron (per the architecture decision above).
     - Ashby: **Jobber**, **Neo Financial**, **KOHO**, **Benevity**,
       **Hopper**, **Loopio**, **Thinkific**.
     - Lever: **Waabi**, **EQ Bank**.
-    - Workday: **Cisco**, **Ciena**, **PayPal**, **Mastercard**, **CPP
-      Investments**, **OMERS**, **Ontario Teachers'**, **Desjardins**,
+    - Workday (**Cisco**, **Mastercard**, **OMERS** and **PayPal** are read
+      from their own career sites since 2026-12-17; see "Workday's
+      Cloudflare block" below): **Ciena**, **CPP
+      Investments**, **Ontario Teachers'**, **Desjardins**,
       **Loblaw Digital**, **Canadian Tire**, **CAE**, **ApplyBoard**,
       **BlackBerry** (+ QNX), **Cadence**.
     - Eightfold: **Qualcomm**, **Ericsson**, **ATB Financial**.
@@ -505,7 +507,8 @@ not host cron (per the architecture decision above).
       Trading**, **Jane Street**.
     - Ashby: **OpenAI** (also covers ChatGPT).
     - SmartRecruiters: **CD PROJEKT RED**.
-    - Workday: **General Motors**, **Accenture**, **BCAA**.
+    - Workday: **General Motors**, **BCAA**, and **Accenture** (read from
+      accenture.com since 2026-12-17).
     - Oracle Recruiting Cloud: **American Express**.
     - Eightfold (older apply/v2 API): **Netflix**.
     - SuccessFactors: **EY** (Jobs2Web), **Deloitte** (Canada, newer
@@ -529,8 +532,9 @@ not host cron (per the architecture decision above).
     portal) — see "Symcor and TCS" below.
   - Seventh wave (companies with data roles in Toronto/Vancouver; see
     "Seventh wave and widening" below):
-    - Workday: **Capital One**, **Citi**, **Equifax**, **TransUnion**,
-      **Morningstar**, **Allstate**, **Aviva**, **Moneris**,
+    - Workday (**Citi** and **Allstate** are read from their own career
+      sites since 2026-12-17): **Capital One**, **Equifax**, **TransUnion**,
+      **Morningstar**, **Aviva**, **Moneris**,
       **Brookfield**, **Rakuten Kobo**, **Fidelity Canada**, **Ontario
       Health**, **Samsung** (plus Samsung Research America's Greenhouse
       board).
@@ -541,7 +545,7 @@ not host cron (per the architecture decision above).
     - Jobs2Web: **ICBC**, **University of Toronto**.
     - Other: **lululemon** (Avature keyword search), **D-Wave** (Rippling),
       **ICES** (BambooHR).
-    - Added 2026-11-11: **Mars** (Workday, behind a Phenom front-end).
+    - Added 2026-11-11: **Mars** (Phenom front-end over Workday).
   - Added 2026-11-22 (see "Siemens, JPMorgan Chase and KPMG" below):
     **Siemens**, Canada (Avature); **JPMorgan Chase**, **Canada + US**,
     no senior titles (Oracle Recruiting Cloud); **KPMG**, Canada (iCIMS
@@ -1370,9 +1374,15 @@ scraper. Each helper's docstring explains the API and the per-tenant hooks
   retried with exponential backoff (30s doubling to 240s): with all of
   them in parallel, SAP's shared servers rate-limited the VPN exit for
   over 90s at 6am, and ICBC and U of T never got through (2026-11-13).
-- `phenom.py` — `phApp.ddo` blob, `?category=` per request.
+- `phenom.py` — `phApp.ddo` blob, `?category=` per request, or
+  `all_jobs=True` to read a whole (Canada-only) listing once and scope it
+  with `job_filter`.
+- `paradox.py` — Paradox career sites' `/api/get-jobs` (Loblaw, Intact).
+  The API sometimes returns 200 with zero jobs for a page that has some, so
+  empty pages are retried and a short read raises.
 - `dayforce.py` — Dayforce candidate portal JSON API (see Questrade below).
-- `eightfold.py` — Eightfold `/api/pcsx/search` (Microsoft, Autodesk).
+- `eightfold.py` — Eightfold `/api/pcsx/search` (Microsoft, Autodesk,
+  Nvidia, PayPal).
   Liberty Mutual's and Netflix's older `/api/apply/v2/jobs` API is not
   covered.
 - `oracle_recruiting.py` — Oracle Recruiting Cloud REST `findReqs` finder
@@ -1380,7 +1390,8 @@ scraper. Each helper's docstring explains the API and the per-tenant hooks
 - `lever.py` — Lever postings API (Spotify).
 - `smartrecruiters.py` — SmartRecruiters posting API (Ubisoft, Arista),
   scoped by a custom field.
-- `talentbrew.py` — Radancy TalentBrew career sites (Intuit, Synopsys).
+- `talentbrew.py` — Radancy TalentBrew career sites (Intuit, Synopsys,
+  Citi). `read_job_pages=True` takes the real req ID from each job page.
 - `jibe.py` — iCIMS "Jibe" front-ends' `/api/jobs` (Kinaxis, AMD, KPMG).
 - `gcjobs.py` — the federal GC Jobs site (Government of Canada,
   Statistics Canada, NRC), filtered by hiring organization.
@@ -1391,8 +1402,9 @@ scraper. Each helper's docstring explains the API and the per-tenant hooks
   Liberty Mutual and Netflix (Eightfold apply/v2), Deloitte (SuccessFactors'
   newer career site), Xanadu (HiBob), Vidyard (Kula), FreshBooks (Gem),
   Government of BC (hrsmart), TransLink (PeopleSoft), BC Centre for Ability
-  (ADP), NASA (USAJOBS), Loblaw (Paradox), lululemon (Avature keyword
-  search), D-Wave (Rippling), ICES (BambooHR) and Siemens (Avature).
+  (ADP), NASA (USAJOBS), lululemon (Avature keyword
+  search), D-Wave (Rippling), ICES (BambooHR), Siemens (Avature), Accenture (its own API) and Allstate
+  (Symphony Talent).
 - `workday_cxs.py` retries a 429 after 10/30/60s. The wd3 host serves TD,
   CIBC, Sun Life and others, and rate-limits them together.
 - Only Meta and Uber need a browser (Playwright) at scrape time; every
@@ -1931,6 +1943,39 @@ Each module's docstring has the details.
   and has no referral flag.
 - Siemens and JPMorgan raise on a short read, so a partial page walk shows
   in the error banner and doesn't delete rows.
+
+### Workday's Cloudflare block (investigated 2026-12-17)
+
+Since 2026-12-02, `*.myworkdayjobs.com` has answered most requests with a
+Cloudflare bot challenge: HTTP 429 with `cf-mitigated: challenge` and a
+"Security Check / Enable JavaScript and cookies to continue" page. About 40
+companies fail every day. It isn't a rate limit (nothing changed on our
+side, and single requests are challenged from both the VPN and the home
+IP), so the 429 retries in `workday_cxs.py` don't help. Most requests to
+the wd10 and wd12 hosts (UBC, Salesforce, Capital One) still get through.
+Failed scrapes don't touch existing rows, so those companies' jobs go stale
+instead of disappearing.
+
+We don't try to get past the challenge. Where a company also publishes its
+jobs on its own career site, that site is scraped instead:
+
+- **Moved**: Nvidia and PayPal (Eightfold), Cisco, Mastercard, OMERS and
+  Mars (Phenom), Intact (Paradox), Citi (TalentBrew), Accenture
+  (accenture.com's own `findjobs` API), Allstate (Symphony Talent's
+  m-cloud.io API). All of them expose the Workday req ID, so
+  `external_id` is unchanged and existing rows keep their applied state and
+  score. The job link must be the company's own page, not `applyUrl`, which
+  goes to Workday, where the description fetch is blocked too.
+- **Own site only links to Workday**: TD (its m-cloud.io service is
+  empty), CIBC, Interac, SOTI, BlackBerry, CAE, Canadian Tire, BCAA, Arctic
+  Wolf, Workday, Sony, Samsung, Fidelity Canada, Thomson Reuters.
+- **Own site blocks us too**: Manulife, Sun Life, GM (job list only),
+  Equifax, TransUnion, Ciena, Clio, Moneris, Cadence, Ontario Teachers',
+  Aviva, Intel, Morningstar.
+- **Nothing found yet**: Kobo, ApplyBoard, Brookfield, Ontario Health.
+
+Sections above that call a Workday tenant open were written before the
+block.
 
 ## Deployment
 

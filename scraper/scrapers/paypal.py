@@ -1,30 +1,29 @@
-"""PayPal careers scraper, scoped to Canada + Technology.
+"""PayPal careers scraper, scoped to Canada + technology.
 
-Workday CXS API, tenant `paypal.wd1.myworkdayjobs.com/jobs`
-(careers.pypl.com is 403'd to plain HTTP), via the shared helper in
-scrapers/workday_cxs.py.
+paypal.eightfold.ai, an Eightfold front-end over Workday, via the shared
+helper in scrapers/eightfold.py. Until 2026-12-17 this read the Workday
+tenant behind it (`paypal.wd1.myworkdayjobs.com/jobs`), which has answered
+with a Cloudflare bot challenge since 2026-12-02.
 
-- Category facet `jobFamilyGroup`: "Technology Job Family Group" =
-  `b00c2f6141401001c5f81018e4210000` (software, cybersecurity, data and ML
-  engineering job families).
-- No country facet; the only Canadian `locations` value is "Toronto,
-  Ontario, Canada" (1 posting, non-tech, on 2026-09-25), so that ID is
-  passed. A new Canadian city won't be picked up until it's added here.
+- `location=Canada` filters on the server. It had 1 posting on 2026-12-17,
+  a non-tech one in Toronto, so 0 jobs is the expected result for now.
+- `department` is the job category ("Software Engineering", "Data Science",
+  "Cybersecurity Risk", ...), matched by keyword here.
+- `displayJobId` is the Workday req ID ("R0139543").
 """
 
-from .base import NormalizedJob
-from .workday_cxs import scrape_workday
+import re
 
-TECHNOLOGY_FACET_ID = "b00c2f6141401001c5f81018e4210000"
-CANADA_LOCATION_IDS = ["bcdc9518960a019b87f6b4a92d249098"]  # Toronto, Ontario, Canada
+from .base import NormalizedJob
+from .eightfold import scrape_eightfold
+
+DEPARTMENT_PATTERN = re.compile(r"engineering|\bdata\b|cybersecurity|enterprise systems", re.IGNORECASE)
 
 
 def scrape() -> list[NormalizedJob]:
-    return scrape_workday(
+    return scrape_eightfold(
         name="PayPal",
-        base_url="https://paypal.wd1.myworkdayjobs.com",
-        tenant="paypal",
-        site="jobs",
-        applied_facets={"jobFamilyGroup": [TECHNOLOGY_FACET_ID], "locations": CANADA_LOCATION_IDS},
-        category_label="Technology",
+        base_url="https://paypal.eightfold.ai",
+        domain="paypal.com",
+        job_filter=lambda raw: bool(DEPARTMENT_PATTERN.search(raw.get("department") or "")),
     )
